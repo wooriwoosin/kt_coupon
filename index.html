@@ -46,6 +46,7 @@
   .badge.tech{background:#fdeee0;color:#a4520a;border:1px solid #f6d8b8;}
   td input{width:110px;border:1px solid var(--border);border-radius:4px;padding:3px 5px;font-size:12px;}
   td input.narrow{width:60px;}
+  td select{border:1px solid var(--border);border-radius:4px;padding:2px 4px;font-size:11px;background:#fff;}
   .tablewrap{max-height:640px;overflow:auto;border:1px solid var(--border);border-radius:8px;}
   .muted{color:var(--muted);}
   .note{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;}
@@ -87,7 +88,8 @@
     <div class="summary" id="summaryPills"></div>
     <div class="note">
       • 오류 표시된 건은 다운로드 엑셀에도 포함되지만(보정값 기준), 표에서 셀을 직접 눌러 수정한 뒤 다시 다운로드하세요.<br>
-      • 금액: 12개월로 나눠 1,000원 단위로 떨어지면 정상(부가세 10% 반영), 1,100원 단위로만 떨어지면 "부가세포함 입력오류"(원본값 그대로 사용), 둘 다 안 맞으면 "나눗셈불가오류"(수기확인).<br>
+      • 금액: 업셀링은 12개월, 일반은 9·10개월로 나눠 1,000원 단위로 떨어지면 정상(부가세 10% 반영), 1,100원 단위로만 떨어지면 "부가세포함 입력오류"(원본값 그대로 사용), 둘 다 안 맞으면 "나눗셈불가오류"(수기확인).<br>
+      • 판매 구분: 상품명에 '업셀링'이 있으면 업셀링(12개월), 없으면 일반(9·10개월)으로 자동 판별합니다. 틀리면 상품구성 칸의 선택상자에서 바꿔주세요.<br>
       • TV 서비스계약번호(SAID)는 로우데이터에 거의 입력되어 있지 않아 KT전산에서 직접 확인 후 수기 입력해야 하는 경우가 많습니다.
     </div>
   </div>
@@ -313,14 +315,22 @@ function extractTVSaidCandidates(said, shared){
   return cands;
 }
 
-// 쿠폰 등록 개월수 (2026-12 변경: 기존 9·10개월 → 12개월)
-const COUPON_MONTHS = [12];
-const DEFAULT_MONTHS = 12;
+// 쿠폰 등록 개월수 (판매 구분별)
+//  - 업셀링: 12개월 (2026-12 변경)
+//  - 일반: 9·10개월 (기존 방식 유지)
+const MONTHS_BY_TYPE = { upsell:[12], normal:[9,10] };
+const DEFAULT_MONTHS_BY_TYPE = { upsell:12, normal:9 };
+const SALE_TYPE_LABEL = { upsell:'업셀링', normal:'일반' };
+function detectSaleType(rows){
+  return rows.some(r=>(r['상품명']||'').includes('업셀링')) ? 'upsell' : 'normal';
+}
+function saleType(g){ return g.overrides.saleType || g.saleType; }
 
-function computeAmt(total){
+function computeAmt(total, monthsList){
+  monthsList = monthsList || MONTHS_BY_TYPE.upsell;
   if(total<=0) return {type:'zero', monthly:0, months:0};
   const list1000=[], list1100=[];
-  COUPON_MONTHS.forEach(months=>{
+  monthsList.forEach(months=>{
     if(total % months === 0){
       const monthly = total/months;
       if(monthly>=1000 && monthly<=10000 && monthly%1000===0) list1000.push({monthly,months});
@@ -388,7 +398,8 @@ function buildGroups(rows){
     let inetError = inetSaid ? null : 'missing';
 
     const totalRaw = Math.max(0, ...grpRows.map(r=>parseAmt(r['쿠폰'])));
-    const amtResult = computeAmt(totalRaw);
+    const saleTypeDetected = detectSaleType(grpRows);
+    const amtResult = computeAmt(totalRaw, MONTHS_BY_TYPE[saleTypeDetected]);
     const 개통일 = ((tvRows[0]||inetRows[0]||first)['개통일'])||'';
 
     let noProductError = (!hasTV && !hasInet);
@@ -402,6 +413,7 @@ function buildGroups(rows){
       개통일, hasTV, hasInet,
       tvSaid, tvError, inetSaid, inetError,
       totalRaw, amtResult,
+      saleType: saleTypeDetected,
       noProductError,
       rows: grpRows,
       overrides: {},
@@ -416,9 +428,10 @@ function buildGroups(rows){
 
 function effectiveAmt(g){
   const total = (g.overrides.totalRaw!=null && g.overrides.totalRaw!=='') ? Number(g.overrides.totalRaw) : g.totalRaw;
-  let amt = computeAmt(total);
+  const type = saleType(g);
+  let amt = computeAmt(total, MONTHS_BY_TYPE[type]);
   if(g.overrides.monthly!=null && g.overrides.monthly!==''){
-    amt = { type:'manual', monthly:Number(g.overrides.monthly), months: (g.overrides.months!=null && g.overrides.months!=='') ? Number(g.overrides.months) : (amt.months||DEFAULT_MONTHS) };
+    amt = { type:'manual', monthly:Number(g.overrides.monthly), months: (g.overrides.months!=null && g.overrides.months!=='') ? Number(g.overrides.months) : (amt.months||DEFAULT_MONTHS_BY_TYPE[type]) };
   } else if(g.overrides.months!=null && g.overrides.months!==''){
     amt = { ...amt, months:Number(g.overrides.months) };
   }
@@ -446,7 +459,7 @@ function errorBadges(g){
   const b=[];
   const amt = effectiveAmt(g);
   if(amt.type==='zero') b.push(['err','금액 전액 0원']);
-  if(amt.type==='undividable') b.push(['err',COUPON_MONTHS.join('·')+'개월 나눗셈 불가']);
+  if(amt.type==='undividable') b.push(['err',MONTHS_BY_TYPE[saleType(g)].join('·')+'개월 나눗셈 불가']);
   if(amt.type==='ambiguous') b.push(['err','금액 확인필요(모호)']);
   if(amt.type==='vat_included_error') b.push(['warn','부가세포함 입력오류(원본유지)']);
   if(amt.type==='manual') b.push(['warn','금액 수기수정됨']);
@@ -466,7 +479,7 @@ function sortValue(g, col){
     case 'agent': return g.유치자;
     case 'team': return stripTeamPrefix(g.협력점);
     case 'date': return g.개통일;
-    case 'prod': return (g.hasTV?'TV':'') + (g.hasInet?'인터넷':'');
+    case 'prod': return SALE_TYPE_LABEL[saleType(g)] + (g.hasTV?'TV':'') + (g.hasInet?'인터넷':'');
     case 'raw': return effectiveTotal(g);
     case 'monthly': return f.monthly;
     case 'total': return f.monthly*f.months;
@@ -514,6 +527,11 @@ function render(){
     if(g.hasTV) prodBadges.push('<span class="badge tv">TV</span>');
     if(g.hasInet) prodBadges.push('<span class="badge inet">인터넷</span>');
     if(g.isTechDept) prodBadges.push('<span class="badge tech">우신기술사업부</span>');
+    const st = saleType(g);
+    prodBadges.push(`<select data-role="saleType" data-idx="${idx}" title="판매 구분 (자동판별: ${SALE_TYPE_LABEL[g.saleType]})">
+      <option value="upsell" ${st==='upsell'?'selected':''}>업셀링 12개월</option>
+      <option value="normal" ${st==='normal'?'selected':''}>일반 9·10개월</option>
+    </select>`);
 
     const f = getFinal(g);
 
@@ -579,7 +597,7 @@ function render(){
   document.getElementById('deletedCard').classList.toggle('hidden', deletedIdx.length===0);
   updateActionButtons();
 
-  tbody.querySelectorAll('input[data-role]').forEach(inp=>{
+  tbody.querySelectorAll('input[data-role],select[data-role]').forEach(inp=>{
     inp.addEventListener('change', e=>{
       const idx = Number(e.target.dataset.idx);
       const role = e.target.dataset.role;
@@ -591,6 +609,7 @@ function render(){
       if(role==='rawAmt'){ g.overrides.totalRaw = v; g.overrides.monthly=null; g.overrides.months=null; }
       if(role==='monthly') g.overrides.monthly = v;
       if(role==='months') g.overrides.months = v;
+      if(role==='saleType'){ g.overrides.saleType = (v===g.saleType) ? null : v; g.overrides.monthly=null; g.overrides.months=null; }
       render();
     });
   });
