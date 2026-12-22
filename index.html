@@ -727,13 +727,14 @@ function rowDedupKey(r){
 window.addEventListener('message', e=>{
   if(!WORKLINE_ORIGINS.includes(e.origin)) return;
   const d = e.data;
+  if(d && d.type==='workline-ping'){ try{ e.source.postMessage({type:'kt-coupon-pong', id:d.id}, e.origin); }catch(err){} return; }
   if(!d || d.type!=='workline-rows' || !Array.isArray(d.rows)) return;
   const ack = total => { try{ e.source.postMessage({type:'kt-coupon-ack', id:d.id, total}, e.origin); }catch(err){} };
   if(seenImportIds.has(d.id)){ ack(WL_IMPORT.rows.length); return; }
   seenImportIds.add(d.id);
 
   let append = false;
-  if(WL_IMPORT.rows.length){
+  if(WL_IMPORT.rows.length && d.mode!=='all'){
     append = confirm(`이미 워크라인에서 가져온 ${WL_IMPORT.rows.length}행이 있어요.\n\n[확인] 이어서 추가 (다음 페이지 등)\n[취소] 지우고 새로 시작`);
   }
   const base = append ? WL_IMPORT.rows : [];
@@ -744,7 +745,7 @@ window.addEventListener('message', e=>{
   WL_IMPORT = { rows: merged, batches: append ? WL_IMPORT.batches+1 : 1 };
 
   // 이어서 추가할 때는 기존에 수정/삭제/체크한 상태 유지
-  const oldByKey = new Map(append ? GROUPS.map(g=>[g.key,g]) : []);
+  const oldByKey = new Map((append || d.mode==='all') ? GROUPS.map(g=>[g.key,g]) : []);
   RAW_ROWS = merged;
   GROUPS = buildGroups(RAW_ROWS);
   GROUPS.forEach(g=>{
@@ -753,7 +754,9 @@ window.addEventListener('message', e=>{
   });
   render();
   selectedFile = null;
-  fileInfo.textContent = `워크라인에서 가져옴 — ${WL_IMPORT.batches}회, 누적 ${merged.length}행 (이번에 ${d.rows.length}행 중 새로 ${added}행)`;
+  fileInfo.textContent = d.mode==='all'
+    ? `워크라인에서 전체 가져옴 — ${merged.length.toLocaleString()}행` + (d.total && d.total!==merged.length ? ` (워크라인 조회결과 ${d.total.toLocaleString()}건)` : '')
+    : `워크라인에서 가져옴 — ${WL_IMPORT.batches}회, 누적 ${merged.length}행 (이번에 ${d.rows.length}행 중 새로 ${added}행)`;
   processStatus.textContent = `완료 — 원본 ${RAW_ROWS.length}행 중 ${GROUPS.length}건 추출`;
   ack(merged.length);
   try{ window.focus(); }catch(err){}
