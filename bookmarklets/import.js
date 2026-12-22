@@ -7,7 +7,6 @@
 (function () {
   var APP_URL = '__KT_COUPON_APP_URL__';
   var APP_ORIGIN = new URL(APP_URL).origin;
-  var RENAME = { '가입번호': '가입.번호' };
 
   function toast(html, color, keep) {
     var old = document.getElementById('__kt_coupon_toast__'); if (old) old.remove();
@@ -20,35 +19,68 @@
     if (!keep) setTimeout(function () { d.remove(); }, 8000);
     return d;
   }
-  function txt(c) { return String(c.innerText != null ? c.innerText : c.textContent).replace(/\u00a0/g, ' ').trim(); }
+  function txt(c) { return String(c.innerText != null ? c.innerText : c.textContent).replace(/[\u00a0\u200b-\u200f\u2060\ufeff]/g, ' ').trim(); }
+  function norm(s) { return String(s || '').replace(/[^0-9A-Za-z가-힣.]/g, ''); }
+  function cellsOf(tr) { return tr.cells && tr.cells.length ? Array.prototype.slice.call(tr.cells) : Array.prototype.slice.call(tr.querySelectorAll('th,td')); }
+  function canon(h) {
+    var n = norm(h);
+    if (n === '가입번호' || n === '가입.번호') return '가입.번호';
+    if (['No', '고객명', '상품명', '협력점', '유치자', '개통일', '개통상태', '사은품', '쿠폰', '옵션', '셋트', '통신사'].indexOf(n) >= 0) return n;
+    return h.replace(/\s+/g, ' ');
+  }
 
-  function findTable(doc) {
+  var allTables = [];
+  (function collect(win) {
+    var doc; try { doc = win.document; doc.body; } catch (e) { return; }
+    Array.prototype.forEach.call(doc.querySelectorAll('table'), function (t) { allTables.push(t); });
+    for (var i = 0; i < win.frames.length; i++) collect(win.frames[i]);
+  })(window);
+
+  function findTable() {
     var best = null;
-    Array.prototype.forEach.call(doc.querySelectorAll('table'), function (t) {
-      if (!t.rows || t.rows.length < 2) return;
-      for (var i = 0; i < Math.min(t.rows.length, 5); i++) {
-        var h = Array.prototype.map.call(t.rows[i].cells, txt);
-        if (h.indexOf('고객명') >= 0 && h.indexOf('상품명') >= 0) {
-          if (!best || t.rows.length > best.table.rows.length) best = { table: t, headerIndex: i, header: h };
+    allTables.forEach(function (t) {
+      var rows = t.rows && t.rows.length ? Array.prototype.slice.call(t.rows) : Array.prototype.slice.call(t.querySelectorAll('tr'));
+      for (var i = 0; i < Math.min(rows.length, 6); i++) {
+        var h = cellsOf(rows[i]).map(txt);
+        var n = h.map(norm);
+        var hasName = n.some(function (x) { return x.indexOf('고객명') >= 0; });
+        var hasProd = n.some(function (x) { return x.indexOf('상품') >= 0; });
+        if (hasName && hasProd) {
+          if (!best || rows.length > best.rows.length) best = { table: t, rows: rows, headerIndex: i, header: h };
           return;
         }
       }
     });
     return best;
   }
+  function debugInfo() {
+    return JSON.stringify({ url: location.href.replace(/\d{6,}/g, '#'), tables: allTables.length, list: allTables.slice(0, 6).map(function (t) {
+      var rows = t.querySelectorAll('tr');
+      return { rows: rows.length, first: rows[0] ? cellsOf(rows[0]).slice(0, 14).map(function (c) { return JSON.stringify(txt(c)).slice(1, -1).replace(/[^\u0020-\u007e가-힣]/g, function (ch) { return '\\u' + ch.charCodeAt(0).toString(16); }); }) : [] };
+    }) });
+  }
 
-  var found = findTable(document);
+  var found = findTable();
   if (!found) {
-    toast('<b>목록 표를 찾지 못했어요.</b><br>워크라인 <b>고객관리 목록 화면</b>에서 조회까지 한 뒤 다시 눌러주세요.', '#c0392b', true);
+    var dbg = debugInfo();
+    var d = toast('<b>목록 표를 찾지 못했어요.</b><br>조회 후에도 계속 이 메시지가 나오면 아래 <b>「정보 복사」</b>를 눌러 Claude에게 붙여넣어 주세요.'
+      + '<textarea readonly style="width:100%;height:90px;margin-top:6px;font:11px Consolas,monospace"></textarea>'
+      + '<button data-a="cp" style="background:#2f6fed;color:#fff;border:0;border-radius:5px;padding:5px 12px;cursor:pointer;margin-top:4px">정보 복사</button>', '#c0392b', true);
+    var ta = d.querySelector('textarea'); ta.value = dbg;
+    d.querySelector('[data-a=cp]').onclick = function (e) {
+      ta.focus(); ta.select(); var ok = false; try { ok = document.execCommand('copy'); } catch (x) { }
+      if (!ok && navigator.clipboard) navigator.clipboard.writeText(dbg);
+      e.target.textContent = '복사됨 ✓';
+    };
     return;
   }
-  var header = found.header.map(function (h) { return RENAME[h] || h; });
+  var header = found.header.map(canon);
   var rows = [];
-  var trs = Array.prototype.slice.call(found.table.rows, found.headerIndex + 1);
-  trs.forEach(function (tr) {
-    if (tr.cells.length < Math.min(10, header.length)) return;
+  found.rows.slice(found.headerIndex + 1).forEach(function (tr) {
+    var cells = cellsOf(tr);
+    if (cells.length < Math.min(10, header.length)) return;
     var o = {};
-    header.forEach(function (h, i) { if (h && tr.cells[i]) o[h] = txt(tr.cells[i]); });
+    header.forEach(function (h, i) { if (h && cells[i]) o[h] = txt(cells[i]); });
     if (!o['고객명'] && !o['상품명']) return;
     rows.push(o);
   });
