@@ -89,7 +89,7 @@
     <div class="note">
       • 오류 표시된 건은 다운로드 엑셀에도 포함되지만(보정값 기준), 표에서 셀을 직접 눌러 수정한 뒤 다시 다운로드하세요.<br>
       • 금액: 업셀링은 12개월, 일반은 9·10개월로 나눠 1,000원 단위로 떨어지면 정상(부가세 10% 반영), 1,100원 단위로만 떨어지면 "부가세포함 입력오류"(원본값 그대로 사용), 둘 다 안 맞으면 "나눗셈불가오류"(수기확인).<br>
-      • 판매 구분: 상품명에 '업셀링'이 있으면 업셀링(12개월), 없으면 일반(9·10개월)으로 자동 판별합니다. 틀리면 상품구성 칸의 선택상자에서 바꿔주세요.<br>
+      • 판매 구분: 상품명에 '업셀링'이 있으면 업셀링(12개월), 없으면 일반(9·10개월)으로 자동 판별합니다. 단, 금액이 다른 구분의 개월수로만 나눠지면(예: 84,000원 = 7,000원×12개월) 그쪽으로 자동 전환합니다. 틀리면 상품구성 칸의 선택상자에서 바꿔주세요.<br>
       • TV 서비스계약번호(SAID)는 로우데이터에 거의 입력되어 있지 않아 KT전산에서 직접 확인 후 수기 입력해야 하는 경우가 많습니다.
     </div>
   </div>
@@ -324,7 +324,17 @@ const SALE_TYPE_LABEL = { upsell:'업셀링', normal:'일반' };
 function detectSaleType(rows){
   return rows.some(r=>(r['상품명']||'').includes('업셀링')) ? 'upsell' : 'normal';
 }
-function saleType(g){ return g.overrides.saleType || g.saleType; }
+// 판매 구분: 직접 고른 값 > 상품명 자동판별. 단, 자동판별 구분의 개월수로는 금액이 안 나눠지고
+// 다른 구분의 개월수로는 나눠지면 그쪽으로 자동 전환 (예: 84,000원 = 7,000원×12개월 → 업셀링)
+function amtFits(total, type){ const t = computeAmt(total, MONTHS_BY_TYPE[type]).type; return t==='ok' || t==='vat_included_error'; }
+function saleType(g){
+  if(g.overrides.saleType) return g.overrides.saleType;
+  const total = effectiveTotal(g);
+  const other = g.saleType==='upsell' ? 'normal' : 'upsell';
+  const amb = computeAmt(total, MONTHS_BY_TYPE[g.saleType]).type==='ambiguous';
+  if(!amb && !amtFits(total, g.saleType) && amtFits(total, other)) return other;
+  return g.saleType;
+}
 
 function computeAmt(total, monthsList){
   monthsList = monthsList || MONTHS_BY_TYPE.upsell;
@@ -528,7 +538,7 @@ function render(){
     if(g.hasInet) prodBadges.push('<span class="badge inet">인터넷</span>');
     if(g.isTechDept) prodBadges.push('<span class="badge tech">우신기술사업부</span>');
     const st = saleType(g);
-    prodBadges.push(`<select data-role="saleType" data-idx="${idx}" title="판매 구분 (자동판별: ${SALE_TYPE_LABEL[g.saleType]})">
+    prodBadges.push(`<select data-role="saleType" data-idx="${idx}" title="판매 구분 (상품명 기준: ${SALE_TYPE_LABEL[g.saleType]}${!g.overrides.saleType && st!==g.saleType ? ', 금액에 맞춰 자동 전환됨' : ''})">
       <option value="upsell" ${st==='upsell'?'selected':''}>업셀링 12개월</option>
       <option value="normal" ${st==='normal'?'selected':''}>일반 9·10개월</option>
     </select>`);
@@ -609,7 +619,7 @@ function render(){
       if(role==='rawAmt'){ g.overrides.totalRaw = v; g.overrides.monthly=null; g.overrides.months=null; }
       if(role==='monthly') g.overrides.monthly = v;
       if(role==='months') g.overrides.months = v;
-      if(role==='saleType'){ g.overrides.saleType = (v===g.saleType) ? null : v; g.overrides.monthly=null; g.overrides.months=null; }
+      if(role==='saleType'){ g.overrides.saleType = v; g.overrides.monthly=null; g.overrides.months=null; }
       render();
     });
   });
