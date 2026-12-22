@@ -123,7 +123,39 @@
   }
   walk(window, 'top');
 
-  var result = JSON.stringify({ tool: 'workline-diagnose', v: 1, at: new Date().toISOString(), host: location.host, frames: frames }, null, 1);
+  var KEYSENS = /name|custnm|cust_nm|usernm|user_nm|addr|phone|tel|hp|mobile|memo|content|cust|owner|birth|email|user|manager|counsel|consult|staff|agent/i;
+  function describe(v, key, depth) {
+    if (v === null || v === undefined) return v;
+    if (Array.isArray(v)) {
+      var o = { type: 'array', length: v.length };
+      if (v.length && depth < 4) o.items = v.slice(0, 2).map(function (x) { return describe(x, key, depth + 1); });
+      return o;
+    }
+    if (typeof v === 'object') {
+      var r = {};
+      Object.keys(v).slice(0, 80).forEach(function (k) { r[k] = depth < 4 ? describe(v[k], k, depth + 1) : '(…)'; });
+      return r;
+    }
+    if (typeof v === 'number' || typeof v === 'boolean') return typeof v === 'number' ? 'num:' + String(v).replace(/[0-9]/g, '#') : v;
+    return mask(v, KEYSENS.test(key || '') || SENS.test(key || ''));
+  }
+  function probeApi() {
+    var urls = [];
+    try { urls = performance.getEntriesByType('resource').map(function (e) { return e.name; }).filter(function (u) { return /\/api\/orders(\?|$)/.test(u); }); } catch (e) { }
+    if (!urls.length) return Promise.resolve({ error: 'orders 요청 기록 없음' });
+    var url = urls[urls.length - 1];
+    var info = { url: maskUrl(url), recentOrderUrls: urls.slice(-10).map(maskUrl) };
+    return fetch(url, { credentials: 'include', headers: { 'Accept': 'application/json' } }).then(function (r) {
+      info.status = r.status; info.contentType = r.headers.get('content-type');
+      return r.text().then(function (t) {
+        try { info.shape = describe(JSON.parse(t), '', 0); } catch (e) { info.textHead = mask(t.slice(0, 300), true); }
+        return info;
+      });
+    }).catch(function (e) { info.error = String(e); return info; });
+  }
+
+  var report = { tool: 'workline-diagnose', v: 2, at: new Date().toISOString(), host: location.host, frames: frames, api: '확인 중…' };
+  var result = JSON.stringify(report, null, 1);
 
   var old = document.getElementById('__wl_diag__'); if (old) old.remove();
   var box = document.createElement('div');
@@ -150,4 +182,10 @@
     else msg.textContent = '글상자 안을 클릭 → Ctrl+A → Ctrl+C 해주세요.';
   };
   document.body.appendChild(box);
+  probeApi().then(function (api) {
+    report.api = api;
+    result = JSON.stringify(report, null, 1);
+    ta.value = result;
+    msg.textContent += ' · 데이터 API 확인 완료' + (api.status ? ' (응답 ' + api.status + ')' : '');
+  });
 })();

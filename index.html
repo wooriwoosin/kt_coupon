@@ -716,6 +716,49 @@ processBtn.addEventListener('click', async ()=>{
   processBtn.disabled = false;
 });
 
+// ---------- 워크라인 북마클릿으로 데이터 받기 ----------
+const WORKLINE_ORIGINS = ['https://workline.kr','https://www.workline.kr'];
+const seenImportIds = new Set();
+let WL_IMPORT = { rows: [], batches: 0 };
+function rowDedupKey(r){
+  const o = {}; Object.keys(r).sort().forEach(k=>{ if(k!=='선택' && k!=='No') o[k]=r[k]; });
+  return JSON.stringify(o);
+}
+window.addEventListener('message', e=>{
+  if(!WORKLINE_ORIGINS.includes(e.origin)) return;
+  const d = e.data;
+  if(!d || d.type!=='workline-rows' || !Array.isArray(d.rows)) return;
+  const ack = total => { try{ e.source.postMessage({type:'kt-coupon-ack', id:d.id, total}, e.origin); }catch(err){} };
+  if(seenImportIds.has(d.id)){ ack(WL_IMPORT.rows.length); return; }
+  seenImportIds.add(d.id);
+
+  let append = false;
+  if(WL_IMPORT.rows.length){
+    append = confirm(`이미 워크라인에서 가져온 ${WL_IMPORT.rows.length}행이 있어요.\n\n[확인] 이어서 추가 (다음 페이지 등)\n[취소] 지우고 새로 시작`);
+  }
+  const base = append ? WL_IMPORT.rows : [];
+  const seen = new Set(base.map(rowDedupKey));
+  let added = 0;
+  const merged = base.slice();
+  d.rows.forEach(r=>{ const k=rowDedupKey(r); if(!seen.has(k)){ seen.add(k); merged.push(r); added++; } });
+  WL_IMPORT = { rows: merged, batches: append ? WL_IMPORT.batches+1 : 1 };
+
+  // 이어서 추가할 때는 기존에 수정/삭제/체크한 상태 유지
+  const oldByKey = new Map(append ? GROUPS.map(g=>[g.key,g]) : []);
+  RAW_ROWS = merged;
+  GROUPS = buildGroups(RAW_ROWS);
+  GROUPS.forEach(g=>{
+    const old = oldByKey.get(g.key);
+    if(old){ g.overrides = old.overrides; g.deleted = old.deleted; g.checked = old.checked; g.restoreChecked = old.restoreChecked; }
+  });
+  render();
+  selectedFile = null;
+  fileInfo.textContent = `워크라인에서 가져옴 — ${WL_IMPORT.batches}회, 누적 ${merged.length}행 (이번에 ${d.rows.length}행 중 새로 ${added}행)`;
+  processStatus.textContent = `완료 — 원본 ${RAW_ROWS.length}행 중 ${GROUPS.length}건 추출`;
+  ack(merged.length);
+  try{ window.focus(); }catch(err){}
+});
+
 // ---------- 내보내기 ----------
 function toCSV(headers, rows){
   const esc = v => `"${String(v??'').replace(/"/g,'""')}"`;
