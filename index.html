@@ -87,7 +87,7 @@
     <div class="summary" id="summaryPills"></div>
     <div class="note">
       • 오류 표시된 건은 다운로드 엑셀에도 포함되지만(보정값 기준), 표에서 셀을 직접 눌러 수정한 뒤 다시 다운로드하세요.<br>
-      • 금액: 9·10개월로 나눠 1,000원 단위로 떨어지면 정상(부가세 10% 반영), 1,100원 단위로만 떨어지면 "부가세포함 입력오류"(원본값 그대로 사용), 둘 다 안 맞으면 "나눗셈불가오류"(수기확인).<br>
+      • 금액: 12개월로 나눠 1,000원 단위로 떨어지면 정상(부가세 10% 반영), 1,100원 단위로만 떨어지면 "부가세포함 입력오류"(원본값 그대로 사용), 둘 다 안 맞으면 "나눗셈불가오류"(수기확인).<br>
       • TV 서비스계약번호(SAID)는 로우데이터에 거의 입력되어 있지 않아 KT전산에서 직접 확인 후 수기 입력해야 하는 경우가 많습니다.
     </div>
   </div>
@@ -313,10 +313,14 @@ function extractTVSaidCandidates(said, shared){
   return cands;
 }
 
+// 쿠폰 등록 개월수 (2026-12 변경: 기존 9·10개월 → 12개월)
+const COUPON_MONTHS = [12];
+const DEFAULT_MONTHS = 12;
+
 function computeAmt(total){
   if(total<=0) return {type:'zero', monthly:0, months:0};
   const list1000=[], list1100=[];
-  [9,10].forEach(months=>{
+  COUPON_MONTHS.forEach(months=>{
     if(total % months === 0){
       const monthly = total/months;
       if(monthly>=1000 && monthly<=10000 && monthly%1000===0) list1000.push({monthly,months});
@@ -414,7 +418,7 @@ function effectiveAmt(g){
   const total = (g.overrides.totalRaw!=null && g.overrides.totalRaw!=='') ? Number(g.overrides.totalRaw) : g.totalRaw;
   let amt = computeAmt(total);
   if(g.overrides.monthly!=null && g.overrides.monthly!==''){
-    amt = { type:'manual', monthly:Number(g.overrides.monthly), months: (g.overrides.months!=null && g.overrides.months!=='') ? Number(g.overrides.months) : (amt.months||9) };
+    amt = { type:'manual', monthly:Number(g.overrides.monthly), months: (g.overrides.months!=null && g.overrides.months!=='') ? Number(g.overrides.months) : (amt.months||DEFAULT_MONTHS) };
   } else if(g.overrides.months!=null && g.overrides.months!==''){
     amt = { ...amt, months:Number(g.overrides.months) };
   }
@@ -442,7 +446,7 @@ function errorBadges(g){
   const b=[];
   const amt = effectiveAmt(g);
   if(amt.type==='zero') b.push(['err','금액 전액 0원']);
-  if(amt.type==='undividable') b.push(['err','9·10개월 나눗셈 불가']);
+  if(amt.type==='undividable') b.push(['err',COUPON_MONTHS.join('·')+'개월 나눗셈 불가']);
   if(amt.type==='ambiguous') b.push(['err','금액 확인필요(모호)']);
   if(amt.type==='vat_included_error') b.push(['warn','부가세포함 입력오류(원본유지)']);
   if(amt.type==='manual') b.push(['warn','금액 수기수정됨']);
